@@ -1,5 +1,3 @@
--- chain esp
--- rshift menu / rctrl esp
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UIS = game:GetService("UserInputService")
@@ -572,6 +570,115 @@ end))
 
 rescan()
 
+-- ==========================================
+-- MOVEMENT
+-- ==========================================
+local MOVE = { stamina = false, noclip = false }
+
+local stamConn, ncConn = nil, nil
+local stamCache, nextStamRefresh = {}, 0
+local savedCollide = {}
+
+local function refreshStamCache()
+    table.clear(stamCache)
+    for _, root in ipairs({ LP.Character, LP, LP:FindFirstChild("PlayerGui") }) do
+        if root then
+            for _, d in ipairs(root:GetDescendants()) do
+                local low = string.lower(d.Name)
+                if (d:IsA("NumberValue") or d:IsA("IntValue"))
+                    and (low:find("stamina", 1, true) or low:find("energy", 1, true))
+                    and not low:find("max", 1, true) then
+                    stamCache[#stamCache + 1] = d
+                end
+            end
+        end
+    end
+end
+
+local function stamTick()
+    if not MOVE.stamina then return end
+
+    if os.clock() >= nextStamRefresh then
+        nextStamRefresh = os.clock() + 1
+        refreshStamCache()
+    end
+
+    for i = 1, #stamCache do
+        local v = stamCache[i]
+        if v.Parent then
+            local m = v:GetAttribute("Max")
+            if type(m) ~= "number" or m <= 0 then
+                local mx = v.Parent and v.Parent:FindFirstChild("MaxStamina")
+                m = (mx and mx:IsA("ValueBase") and mx.Value) or 100
+            end
+            pcall(function() v.Value = m end)
+        end
+    end
+
+    local ch = LP.Character
+    if ch then
+        for k, val in pairs(ch:GetAttributes()) do
+            local low = string.lower(k)
+            if type(val) == "number" and not low:find("max", 1, true)
+                and (low:find("stamina", 1, true) or low:find("energy", 1, true))
+                and val < 100 then
+                pcall(function() ch:SetAttribute(k, math.max(val, 100)) end)
+            end
+        end
+    end
+end
+
+local function setStamina(v)
+    MOVE.stamina = v
+    if v then
+        nextStamRefresh = 0
+        stamTick()
+        if not stamConn then stamConn = hook(RunService.Heartbeat:Connect(stamTick)) end
+    else
+        if stamConn then stamConn:Disconnect() stamConn = nil end
+        table.clear(stamCache)
+    end
+end
+
+local function applyNoclip()
+    local ch = LP.Character
+    if not ch then return end
+    pcall(function()
+        for _, d in ipairs(ch:GetDescendants()) do
+            if d:IsA("BasePart") then
+                if savedCollide[d] == nil then savedCollide[d] = d.CanCollide end
+                d.CanCollide = false
+            end
+        end
+    end)
+end
+
+local function setNoclip(v)
+    MOVE.noclip = v
+    if v then
+        applyNoclip()
+        if not ncConn then ncConn = hook(RunService.Stepped:Connect(applyNoclip)) end
+    else
+        if ncConn then ncConn:Disconnect() ncConn = nil end
+        pcall(function()
+            for part, orig in pairs(savedCollide) do
+                if part and part.Parent then part.CanCollide = orig end
+            end
+        end)
+        table.clear(savedCollide)
+    end
+end
+
+hook(LP.CharacterAdded:Connect(function()
+    table.clear(savedCollide)
+    table.clear(stamCache)
+    nextStamRefresh = 0
+    task.defer(function()
+        if MOVE.stamina then stamTick() end
+        if MOVE.noclip then applyNoclip() end
+    end)
+end))
+
 local clr = {
     bg = Color3.fromRGB(10, 10, 12),
     panel = Color3.fromRGB(19, 18, 16),
@@ -700,7 +807,7 @@ end
 
 local function makePage(name, order)
     local btn = mk("TextButton", tabRow, {
-        Size = UDim2.new(0, 78, 1, 0),
+        Size = UDim2.new(0, 68, 1, 0),
         BackgroundColor3 = clr.off,
         BorderSizePixel = 0,
         AutoButtonColor = false,
@@ -959,7 +1066,8 @@ end
 local scrapPage = makePage("Scrap", 1)
 local visualPage = makePage("Visual", 2)
 local playerPage = makePage("Players", 3)
-local cfgPage = makePage("Settings", 4)
+local movePage = makePage("Movement", 4)
+local cfgPage = makePage("Settings", 5)
 
 section(scrapPage, "Scrap", 1)
 toggle(scrapPage, "Scrap ESP", function() return SCRAP.enabled end,
@@ -1007,6 +1115,12 @@ toggle(playerPage, "Tracer", function() return PLR.showTracer end,
 toggle(playerPage, "Offscreen arrow", function() return PLR.showOffscreen end,
     function(v) PLR.showOffscreen = v end, 8)
 
+section(movePage, "Movement", 1)
+toggle(movePage, "Infinite stamina", function() return MOVE.stamina end,
+    setStamina, 2)
+toggle(movePage, "Noclip", function() return MOVE.noclip end,
+    setNoclip, 3)
+
 section(cfgPage, "ESP", 1)
 toggle(cfgPage, "Master switch", function() return CFG.Enabled end,
     function(v) CFG.Enabled = v end, 2)
@@ -1021,6 +1135,13 @@ section(cfgPage, "Menu", 6)
 button(cfgPage, "Force rescan", function() rescan() end, 7)
 button(cfgPage, "Unload", function()
     alive = false
+    MOVE.stamina, MOVE.noclip = false, false
+    pcall(function()
+        for part, orig in pairs(savedCollide) do
+            if part and part.Parent then part.CanCollide = orig end
+        end
+    end)
+    table.clear(savedCollide)
     for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
     conns = {}
     for inst, r in pairs(renders) do destroy(r) renders[inst] = nil end
